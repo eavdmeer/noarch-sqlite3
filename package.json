@@ -1,6 +1,6 @@
 {
   "name": "noarch-sqlite3",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "A noarch module for interfacing NodeJS with sqlite3 system binaries",
   "main": "index.js",
   "scripts": {
@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "debug": "^4.4.3",
-    "semver": "^7.8.5"
+    "semver": "^7.8.6"
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,

@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.0.2
+- Update all dependencies to the latest version to fix critical vulnerability
+  in cross-spawn (jest dependency).
+
 ## v3.0.1
 - Update README for dropped HTML support.
 - Set up OIDC trusted staged publishing.
