@@ -220,7 +220,7 @@ The signature of the callback is: `function(err, row) {}`. If the result set suc
 
 After all row callbacks were called, the `completion` callback will be called if present. The first argument is an error object, and the second argument is the number of retrieved rows. If you specify only one function, it will be treated as row callback, if you specify two, the first (== second to last) function will be the row callback, the last function will be the completion callback.
 
-> This function (currently) loads all rows in memory first!
+Rows are delivered as the SQLite CLI writes them, without buffering the full result. A later error can occur after some rows have been delivered. In that case the completion callback receives the error and the number of rows already delivered. If only the row callback was provided, it receives the error. With no callbacks the promise resolves to the row count.
 
 <a id="exec"></a>
 ### exec(sql [, callback])

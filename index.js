@@ -1,4 +1,5 @@
 const { spawn, execFileSync } = require('node:child_process');
+const { createInterface } = require('node:readline');
 
 const debug = require('debug')('noarch-sqlite3');
 const semver = require('semver');
@@ -11,6 +12,61 @@ const defaultOptions = {
   sqlite3Path: '/usr/bin/sqlite3',
   outputBufferSize: 1024 * 1024
 };
+
+// sqlite3 -json prints a result array with a newline between rows.
+// readline also handles multibyte characters split across stdout chunks.
+function readRows(stdout, onRow, reject)
+{
+  const lines = createInterface({ input: stdout, crlfDelay: Infinity });
+  let pragma = true;
+  let continuing = false;
+  let failed = false;
+
+  lines.on('line', line =>
+  {
+    const text = line.trim();
+    if (failed || ! text) { return; }
+
+    let rows;
+    try
+    {
+      if ((! continuing && ! text.startsWith('[')) ||
+        (! text.endsWith(',') && ! text.endsWith(']')))
+      {
+        throw new Error('Invalid result array');
+      }
+      const part = text.slice(continuing ? 0 : 1, -1);
+      rows = JSON.parse(`[${part}]`);
+      continuing = text.endsWith(',');
+    }
+    catch (ex)
+    {
+      failed = true;
+      reject(new Error(`Failed to parse sqlite3 answer: ${ex.message}`));
+      return;
+    }
+
+    // The first result set comes from PRAGMA busy_timeout.
+    if (! pragma)
+    {
+      try
+      {
+        rows.forEach(onRow);
+      }
+      catch (ex)
+      {
+        failed = true;
+        reject(ex);
+      }
+    }
+    if (! continuing) { pragma = false; }
+  });
+
+  lines.on('close', () =>
+  {
+    if (continuing) { reject(new Error('Failed to parse incomplete sqlite3 answer')); }
+  });
+}
 
 class Database
 {
@@ -153,7 +209,7 @@ class Database
     return result;
   }
 
-  runQueries(queries, returnResult, callback)
+  runQueries(queries, returnResult, callback, onRow)
   {
     // Add the required PRAGMA commands
     const list = [ `PRAGMA busy_timeout=${this.options.busyTimeout}` ];
@@ -190,7 +246,14 @@ class Database
 
       // Capture stdout
       let stdout = '';
-      child.stdout.on('data', d => stdout += d);
+      if (onRow)
+      {
+        readRows(child.stdout, onRow, reject);
+      }
+      else
+      {
+        child.stdout.on('data', d => stdout += d);
+      }
 
       // Capture stderr
       let stderr = '';
@@ -216,7 +279,7 @@ class Database
           return;
         }
 
-        // Early out for run/exec
+        // No buffered result for run/exec or streamed rows
         if (! returnResult)
         {
           if (callback)
@@ -232,7 +295,7 @@ class Database
 
         try
         {
-          const set = JSON.parse(`[ ${stdout.replace(/}]\n/g, '}],')
+          const set = JSON.parse(`[ ${stdout.replace(/}]\r?\n/g, '}],')
             .replace(/,$/, '')} ]`);
 
           // Remove the first result set. It will contain the output of the
@@ -320,18 +383,28 @@ class Database
 
   each(...args)
   {
-    // We may have a completion callback
-    const complete = typeof args.at(-2) === 'function' ?
+    const complete = typeof args.at(-1) === 'function' && typeof args.at(-2) === 'function' ?
       args.pop() : undefined;
-    const callback = args.pop();
-
-    const p = this.all(...args, (err, rows) =>
+    const callback = typeof args.at(-1) === 'function' ?
+      args.pop() : undefined;
+    let count = 0;
+    const p = this.runQueries([ args ], false, undefined, row =>
     {
-      rows?.forEach(row => callback(err, row));
-      if (complete) { complete(err, rows?.length ?? 0); }
+      if (callback) { callback(null, row); }
+      count++;
     });
 
-    return callback ? this : p;
+    if (! callback) { return p.then(() => count); }
+
+    p.then(() =>
+    {
+      if (complete) { complete(null, count); }
+    }, err =>
+    {
+      if (complete) { complete(err, count); }
+      else { callback(err); }
+    });
+    return this;
   }
 
   exec(...args)
